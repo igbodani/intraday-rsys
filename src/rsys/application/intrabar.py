@@ -44,6 +44,8 @@ from rsys.research.experiments import (
 )
 from rsys.research.multi_session import compute_multi_session_metrics
 from rsys.strategies.intrabar import BASE_STRATEGIES, TapeVolumeHistory, TradeScanner
+from rsys.strategies.models import MomentumConfig, MomentumEntry
+from rsys.strategies.momentum import RollingMomentumStrategy
 
 
 def _flatten_ms(account, hours):
@@ -68,9 +70,26 @@ def _regular_offsets(hours):
 
 def _base_strategy(config):
     spec = config["strategy"]
+    if spec["strategy"] in tuple(entry.value for entry in MomentumEntry):
+        return dict(spec)
     if spec["strategy"] not in BASE_STRATEGIES:
-        raise ValueError("Select an intrabar strategy: " + ", ".join(BASE_STRATEGIES))
+        names = [*BASE_STRATEGIES, *(entry.value for entry in MomentumEntry)]
+        raise ValueError("Select an intrabar strategy: " + ", ".join(names))
     return {**spec, "strategy": BASE_STRATEGIES[spec["strategy"]]}
+
+
+def _momentum_settings(spec):
+    if spec["strategy"] in BASE_STRATEGIES.values():
+        return None
+    options = spec["strategy_config"]
+    keys = {"lookback_bars", "buffer_ticks", "tick", "target_r"}
+    fields(options, keys, keys)
+    return MomentumConfig(
+        lookback_bars=integer(options["lookback_bars"], minimum=2),
+        buffer_ticks=integer(options["buffer_ticks"]),
+        tick=decimal(options["tick"], positive=True),
+        target_r=decimal(options["target_r"], positive=True),
+    )
 
 
 def plan_trade_tapes(config, log, *, replay):
@@ -217,6 +236,8 @@ def plan_trade_tapes(config, log, *, replay):
             {"strategy", "strategy_config"},
             {"strategy", "strategy_config"},
         )
+        spec = _base_strategy(config)
+        momentum = _momentum_settings(spec)
         for d in days:
             hours = tape_hours(d, mode)
             opening = (
@@ -224,11 +245,9 @@ def plan_trade_tapes(config, log, *, replay):
                 if config.get("strategy_anchor") == "eligible_open"
                 else REGULAR_OPEN
             )
-            spec = {
-                **_base_strategy(config),
-                "session_open": f"{opening // 60:02}:{opening % 60:02}:00",
-            }
-            _strategy(spec, opening * 60000, hours.order_close * 60000)
+            if momentum is None:
+                spec["session_open"] = f"{opening // 60:02}:{opening % 60:02}:00"
+                _strategy(spec, opening * 60000, hours.order_close * 60000)
             _flatten_ms(account, hours)
     return days, prior, requests
 
@@ -322,6 +341,7 @@ def _run_sessions(config, pins, requests, days, prior, result, attempt, watch):
         exit_fee=decimal(account["costs"]["exit_fee"]),
     )
     spec = _base_strategy(config)
+    momentum = _momentum_settings(spec)
     aggregate, sessions = [], []
     result["sessions"] = sessions
 
@@ -370,7 +390,9 @@ def _run_sessions(config, pins, requests, days, prior, result, attempt, watch):
             )
             spec["session_open"] = f"{anchor // 60:02}:{anchor % 60:02}:00"
             strategies = {
-                s: build_strategy(s, spec["strategy"], spec)
+                s: RollingMomentumStrategy(s, MomentumEntry(spec["strategy"]), momentum)
+                if momentum is not None
+                else build_strategy(s, spec["strategy"], spec)
                 for s in sorted(config["symbols"])
             }
             relevant = set(prior[day])

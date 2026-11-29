@@ -7,6 +7,8 @@ from rsys.application.intrabar import plan_trade_tapes
 from rsys.application.models import ExperimentArm, ExperimentPlan
 
 ENTRY = {
+    "lookback_bars",
+    "buffer_ticks",
     "range_minutes",
     "breakout_buffer_ticks",
     "entry_deadline_ms",

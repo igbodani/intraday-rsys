@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from rsys.data.features import compute_dollar_volume_eligible
 from rsys.strategies.models import CandidateInput, OrbState, VwapState
+from rsys.strategies.momentum import RollingMomentumStrategy
 from rsys.strategies.orb import OrbStrategy
 from rsys.strategies.scanner import rank_candidates
 from rsys.strategies.vwap import VwapStrategy
@@ -120,6 +121,8 @@ def preview_entry(strategy, bar, previous_tick, available_at_ns):
     Only an emitted proposal commits its lifecycle. Warmup, VWAP, range and
     pullback history advance once per genuinely completed minute.
     """
+    if isinstance(strategy, RollingMomentumStrategy):
+        return strategy.preview(bar, previous_tick, available_at_ns)
     trial = copy(strategy)
     trial.proposals = []
     if isinstance(trial, OrbStrategy):

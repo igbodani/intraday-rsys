@@ -15,6 +15,8 @@ The next independent engineering task is [compact run evidence](docs/agent-workf
 
 For a fixed stock list, a multi-year date range, selectable regular or extended hours, and ORB versus VWAP experiments on individual trades, follow [the trade replay walkthrough](docs/INTRABAR_TRADE_REPLAY.md).
 
+To compare four momentum strategies on the same historical trades, see the [research notes and PowerShell walkthrough](docs/strategies/momentum-experiments.md).
+
 ## Current behavior
 
 - Configuration: isolated fixture, research and replay profiles; unresolved research decisions remain named blockers.

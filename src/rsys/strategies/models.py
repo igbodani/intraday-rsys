@@ -87,3 +87,16 @@ class VwapConfig:
     entry_deadline_ms: int | None = None
     target_r: Decimal = Decimal(2)
     tick: Decimal = TICK
+
+
+class MomentumEntry(str, Enum):
+    RANGE = "rolling_high_cross_v1"
+    AVERAGE = "rising_average_cross_v1"
+
+
+@dataclass(frozen=True)
+class MomentumConfig:
+    lookback_bars: int
+    buffer_ticks: int
+    tick: Decimal
+    target_r: Decimal
