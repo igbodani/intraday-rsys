@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "study_id": "regular_momentum_2016_year_v1",
+  "hypothesis": "With equal capital, costs and scanner rules, how do five- and fifteen-minute opening breakouts, a VWAP recovery, rolling high, rising average and a one-bar bull flag compare on the same 2016 trades?",
+  "study_kind": "complete_system",
+  "base_config": "account.json",
+  "trade_pins": "pins.json",
+  "permitted_axis": "strategies",
+  "variants": [
+    {
+      "name": "orb_5m",
+      "changes": [
+        {
+          "path": [
+            "strategy",
+            "strategy_config"
+          ],
+          "value": {
+            "range_minutes": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "vwap",
+      "changes": [
+        {
+          "path": [
+            "strategy",
+            "strategy"
+          ],
+          "value": "vwap_forming_confirm_v1"
+        },
+        {
+          "path": [
+            "strategy",
+            "strategy_config"
+          ],
+          "value": {}
+        }
+      ]
+    },
+    {
+      "name": "rolling_high",
+      "changes": [
+        {
+          "path": [
+            "strategy",
+            "strategy"
+          ],
+          "value": "rolling_high_cross_v1"
+        },
+        {
+          "path": [
+            "strategy",
+            "strategy_config"
+          ],
+          "value": {
+            "lookback_bars": 5,
+            "buffer_ticks": 1,
+            "tick": "0.01",
+            "target_r": "2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "rising_average",
+      "changes": [
+        {
+          "path": [
+            "strategy",
+            "strategy"
+          ],
+          "value": "rising_average_cross_v1"
+        },
+        {
+          "path": [
+            "strategy",
+            "strategy_config"
+          ],
+          "value": {
+            "lookback_bars": 5,
+            "buffer_ticks": 1,
+            "tick": "0.01",
+            "target_r": "2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bull_flag",
+      "changes": [
+        {
+          "path": [
+            "strategy",
+            "strategy"
+          ],
+          "value": "bull_flag_one_bar_v1"
+        },
+        {
+          "path": [
+            "strategy",
+            "strategy_config"
+          ],
+          "value": {
+            "min_rise_fraction": "0.02",
+            "max_giveback_fraction": "0.5",
+            "buffer_ticks": 1,
+            "tick": "0.01",
+            "target_r": "2"
+          }
+        }
+      ]
+    }
+  ],
+  "trial_limit": 6,
+  "counting": "all_execution_attempts",
+  "failure_policy": "continue",
+  "external_attempts": []
+}

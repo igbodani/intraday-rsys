@@ -100,3 +100,12 @@ class MomentumConfig:
     buffer_ticks: int
     tick: Decimal
     target_r: Decimal
+
+
+@dataclass(frozen=True)
+class BullFlagConfig:
+    min_rise_fraction: Decimal
+    max_giveback_fraction: Decimal
+    buffer_ticks: int
+    tick: Decimal
+    target_r: Decimal

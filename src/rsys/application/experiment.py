@@ -141,7 +141,7 @@ def build_scorecards(result, root, permitted_axis):
             }
 
 
-def run_experiment(path, out_dir):
+def run_experiment(path, out_dir, *, progress=None):
     root = Path(out_dir)
     result = {
         "schema_version": 1,
@@ -210,7 +210,11 @@ def run_experiment(path, out_dir):
                 len(plan.external_attempts),
             )
             atomic_write_json(attempt / "experiment.json", result)
-            for arm, row in zip(arms, result["arms"], strict=True):
+            for index, (arm, row) in enumerate(
+                zip(arms, result["arms"], strict=True), 1
+            ):
+                if progress:
+                    progress(f"Strategy {index}/{len(arms)}: {arm.name}")
                 if provenance() != (code, lock):
                     raise ValueError(
                         "Source/dependency identity changed during experiment"
@@ -258,6 +262,7 @@ def run_experiment(path, out_dir):
                                         root,
                                         acquire=False,
                                         pins=trade_pins,
+                                        progress=progress,
                                         invocation=child,
                                         experiment_context=context,
                                     )

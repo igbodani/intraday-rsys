@@ -33,6 +33,8 @@ Read [PUBLIC_SESSION_RUNS.md](docs/PUBLIC_SESSION_RUNS.md) for the new interface
 
 See [ALPACA_LOCAL_BACKTEST.md](docs/ALPACA_LOCAL_BACKTEST.md) for download/cache/backtest commands, deliberately blocked configuration templates, data-quality checks and remaining provider verification.
 
+For a completed regular-hours SIP archive, follow the [2016 momentum study](docs/strategies/2016-study.md) to run a one-day pilot and a six-strategy annual comparison.
+
 ## Run locally
 
 Python 3.12 or newer and `uv` are required. Recreate your environment locally; do not reuse a virtual environment copied from another operating system.

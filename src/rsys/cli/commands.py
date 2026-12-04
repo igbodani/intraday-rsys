@@ -413,7 +413,8 @@ def _cmd_experiment(args):
     from rsys.application.experiment import run_experiment
 
     try:
-        result, manifest = run_experiment(args.plan, args.out)
+        progress = (lambda msg: print(msg, flush=True)) if args.progress else None
+        result, manifest = run_experiment(args.plan, args.out, progress=progress)
     except Exception as exc:  # noqa: BLE001 -- retained failures
         print(
             f"error: {type(exc).__name__}: {getattr(exc, 'diagnostic_message', 'Experiment could not complete')}",
@@ -637,6 +638,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     experiment.add_argument("--plan", required=True)
     experiment.add_argument("--out", required=True)
+    experiment.add_argument(
+        "--progress", action="store_true", help="Show each arm and trade replay session"
+    )
     experiment.set_defaults(func=_cmd_experiment)
 
     provider = subparsers.add_parser(

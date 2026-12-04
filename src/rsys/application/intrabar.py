@@ -44,8 +44,8 @@ from rsys.research.experiments import (
 )
 from rsys.research.multi_session import compute_multi_session_metrics
 from rsys.strategies.intrabar import BASE_STRATEGIES, TapeVolumeHistory, TradeScanner
-from rsys.strategies.models import MomentumConfig, MomentumEntry
-from rsys.strategies.momentum import RollingMomentumStrategy
+from rsys.strategies.models import BullFlagConfig, MomentumConfig, MomentumEntry
+from rsys.strategies.momentum import BullFlagStrategy, RollingMomentumStrategy
 
 
 def _flatten_ms(account, hours):
@@ -70,10 +70,11 @@ def _regular_offsets(hours):
 
 def _base_strategy(config):
     spec = config["strategy"]
-    if spec["strategy"] in tuple(entry.value for entry in MomentumEntry):
+    experimental = [*(entry.value for entry in MomentumEntry), BullFlagStrategy.ID]
+    if spec["strategy"] in experimental:
         return dict(spec)
     if spec["strategy"] not in BASE_STRATEGIES:
-        names = [*BASE_STRATEGIES, *(entry.value for entry in MomentumEntry)]
+        names = [*BASE_STRATEGIES, *experimental]
         raise ValueError("Select an intrabar strategy: " + ", ".join(names))
     return {**spec, "strategy": BASE_STRATEGIES[spec["strategy"]]}
 
@@ -82,14 +83,39 @@ def _momentum_settings(spec):
     if spec["strategy"] in BASE_STRATEGIES.values():
         return None
     options = spec["strategy_config"]
-    keys = {"lookback_bars", "buffer_ticks", "tick", "target_r"}
-    fields(options, keys, keys)
-    return MomentumConfig(
-        lookback_bars=integer(options["lookback_bars"], minimum=2),
-        buffer_ticks=integer(options["buffer_ticks"]),
-        tick=decimal(options["tick"], positive=True),
-        target_r=decimal(options["target_r"], positive=True),
+    common = {"buffer_ticks", "tick", "target_r"}
+    flag = spec["strategy"] == BullFlagStrategy.ID
+    keys = common | (
+        {"min_rise_fraction", "max_giveback_fraction"} if flag else {"lookback_bars"}
     )
+    fields(options, keys, keys)
+    shared = {
+        "buffer_ticks": integer(options["buffer_ticks"]),
+        "tick": decimal(options["tick"], positive=True),
+        "target_r": decimal(options["target_r"], positive=True),
+    }
+    if flag:
+        giveback = decimal(options["max_giveback_fraction"], positive=True)
+        if giveback > 1:
+            raise ValueError("max_giveback_fraction must be at most 1")
+        return BullFlagConfig(
+            min_rise_fraction=decimal(options["min_rise_fraction"], positive=True),
+            max_giveback_fraction=giveback,
+            **shared,
+        )
+    return MomentumConfig(
+        lookback_bars=integer(options["lookback_bars"], minimum=2), **shared
+    )
+
+
+def _tape_strategy(symbol, spec, momentum):
+    if isinstance(momentum, BullFlagConfig):
+        return BullFlagStrategy(symbol, momentum)
+    if momentum is not None:
+        return RollingMomentumStrategy(
+            symbol, MomentumEntry(spec["strategy"]), momentum
+        )
+    return build_strategy(symbol, spec["strategy"], spec)
 
 
 def plan_trade_tapes(config, log, *, replay):
@@ -270,6 +296,7 @@ def run_tape_command(
     pins=None,
     client=None,
     watch=None,
+    progress=None,
     invocation=None,
     experiment_context=None,
 ):
@@ -322,12 +349,16 @@ def run_tape_command(
                 raise ValueError("Pin exactly the required symbol/session trade tapes")
             atomic_write_json(attempt / "pins.json", pins)
             result["strategy"] = config["strategy"]
-            _run_sessions(config, pins, requests, days, prior, result, attempt, watch)
+            _run_sessions(
+                config, pins, requests, days, prior, result, attempt, watch, progress
+            )
         result["status"] = "success"
     return attempt
 
 
-def _run_sessions(config, pins, requests, days, prior, result, attempt, watch):
+def _run_sessions(
+    config, pins, requests, days, prior, result, attempt, watch, progress
+):
     account = config["account"]
     cash = decimal(account["initial_cash"], positive=True)
     portfolio = Portfolio(cash, cash, Decimal(0))
@@ -381,7 +412,9 @@ def _run_sessions(config, pins, requests, days, prior, result, attempt, watch):
     with gzip.open(
         attempt / "events.jsonl.gz", "wt", encoding="utf-8", compresslevel=1
     ) as stream:
-        for day in days:
+        for index, day in enumerate(days, 1):
+            if progress:
+                progress(f"  Replaying {day} (session {index}/{len(days)})")
             hours = tape_hours(day, mode)
             anchor = (
                 hours.order_open
@@ -390,10 +423,7 @@ def _run_sessions(config, pins, requests, days, prior, result, attempt, watch):
             )
             spec["session_open"] = f"{anchor // 60:02}:{anchor % 60:02}:00"
             strategies = {
-                s: RollingMomentumStrategy(s, MomentumEntry(spec["strategy"]), momentum)
-                if momentum is not None
-                else build_strategy(s, spec["strategy"], spec)
-                for s in sorted(config["symbols"])
+                s: _tape_strategy(s, spec, momentum) for s in sorted(config["symbols"])
             }
             relevant = set(prior[day])
             summaries = {k: v for k, v in summaries.items() if k[0] in relevant}

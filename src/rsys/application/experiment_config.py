@@ -10,6 +10,8 @@ ENTRY = {
     "lookback_bars",
     "buffer_ticks",
     "range_minutes",
+    "min_rise_fraction",
+    "max_giveback_fraction",
     "breakout_buffer_ticks",
     "entry_deadline_ms",
     "warmup_bars",
