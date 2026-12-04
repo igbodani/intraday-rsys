@@ -477,7 +477,8 @@ def test_later_session_starts_with_shared_equity_and_a_fresh_strategy(tmp_path):
     assert result["metrics"]["completed_trade_count"] == 2
 
 
-def test_download_and_replay_preserve_reused_finra_ids_across_pages(tmp_path):
+@pytest.mark.parametrize("venue", ["D", "T", "P", "V"])
+def test_download_and_replay_preserve_reused_sip_ids_across_pages(tmp_path, venue):
     cfg = config(tmp_path)
     cfg["symbols"] = ["AAA"]
     del cfg["action_review"]["BBB"]
@@ -486,7 +487,7 @@ def test_download_and_replay_preserve_reused_finra_ids_across_pages(tmp_path):
     def pages(params):
         rows = market(params)["trades"]["AAA"]
         for row in rows:
-            row.update(x="D", i=3439)
+            row.update(x=venue, i=3439)
         # Repeat the same print at the page boundary on both warmup and replay days.
         if "page_token" in params:
             return {"trades": {"AAA": rows[2:]}, "next_page_token": None}
@@ -503,11 +504,12 @@ def test_download_and_replay_preserve_reused_finra_ids_across_pages(tmp_path):
     assert sell["reference_id"].endswith(prints[6]["identity"])
 
 
-def test_finra_ids_use_exact_nanoseconds_and_ignore_equivalent_page_repeats():
+@pytest.mark.parametrize("venue", ["T", "D", "P"])
+def test_sip_ids_use_exact_nanoseconds_and_ignore_equivalent_page_repeats(venue):
     req = tape_request("AAA", date(2024, 9, 12), "sip")
     first = {
         "t": "2024-09-12T13:30:00.000000001Z",
-        "x": "D",
+        "x": venue,
         "i": 7,
         "c": ["@", "F"],
         "p": "10",
@@ -528,7 +530,7 @@ def test_finra_ids_use_exact_nanoseconds_and_ignore_equivalent_page_repeats():
     assert result[0].identity != result[1].identity
 
 
-@pytest.mark.parametrize("venue", ["D", "V"])
+@pytest.mark.parametrize("venue", ["D", "T", "V"])
 @pytest.mark.parametrize("classify", [True, False])
 def test_genuinely_conflicting_trade_still_fails_with_context(venue, classify):
     req = tape_request("AAA", date(2024, 9, 12), "sip")
@@ -542,8 +544,6 @@ def test_genuinely_conflicting_trade_still_fails_with_context(venue, classify):
         "z": "C",
     }
     other = dict(row, s=11)
-    if venue != "D":
-        other["t"] = "2024-09-12T14:00:00Z"
     pages = [
         {"trades": {"AAA": [row]}, "next_page_token": "second"},
         {"trades": {"AAA": [other]}, "next_page_token": None},
@@ -576,3 +576,13 @@ def test_trade_update_markers_do_not_replay_invalid_versions():
     rows.append(dict(row, i=9, u="unexpected"))
     with pytest.raises(ValueError, match="Unknown trade update"):
         normalize_tape([page], req, classify=False)
+
+
+def test_direct_iex_id_reuse_at_a_different_time_is_still_rejected():
+    req = tape_request("AAA", date(2024, 9, 12), "iex")
+    row = market(req)["trades"]["AAA"][0]
+    later = dict(row, t="2024-09-12T14:00:00Z")
+    with pytest.raises(ValueError, match="Conflicting trade identity"):
+        normalize_tape(
+            [{"trades": {"AAA": [row, later]}, "next_page_token": None}], req
+        )

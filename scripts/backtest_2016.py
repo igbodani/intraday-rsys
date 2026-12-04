@@ -58,7 +58,7 @@ def main():
     work = root / "rsys-research" / "momentum-2016-v1"
     folder = prepare(work, args.window)
     print("Exporting the selected trades from the local archive.", flush=True)
-    subprocess.run(
+    export = subprocess.run(
         [
             sys.executable,
             "-u",
@@ -71,8 +71,10 @@ def main():
             "--pins",
             str(folder / "pins.json"),
         ],
-        check=True,
+        check=False,
     )
+    if export.returncode:
+        return export.returncode
     return rsys(
         [
             "experiment",

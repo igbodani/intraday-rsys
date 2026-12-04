@@ -7,6 +7,7 @@ Unknown combinations remain unknown rather than guessing their eligibility.
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
+from rsys.data.alpaca import stock_trade_key
 from rsys.data.timestamps import parse_utc_timestamp_ns
 
 GAP_POLICY_VERSION = "alpaca_sparse_minutes_v1"
@@ -62,7 +63,7 @@ def classify_gap(pages, request, minute):
                     raise ValueError("Invalid gap trade identity/conditions")
                 if request["feed"] == "iex" and row["x"] != "V":
                     raise ValueError("IEX gap trade came from a different exchange")
-                key = (row["x"], row["i"])
+                key = stock_trade_key(request["feed"], row["x"], row["i"], ns)
                 value = (ns, price, size, tuple(sorted(row["c"])), row["z"])
                 if key in trades and trades[key] != value:
                     raise ValueError("Conflicting gap trade identity")

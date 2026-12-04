@@ -586,3 +586,19 @@ def test_a_late_pre_timer_open_cannot_fill_the_requested_exit():
     fill = next(f for f in runner.fills if f.status == "EXIT")
     assert fill.event_time_ms == _ms("2024-11-29T09:51:00")
     assert fill.available_at_ms == _ms("2024-11-29T09:51:00") + 1000
+
+
+def test_reused_sip_venue_id_within_a_quiet_minute():
+    req = request_identity("AAPL", date(2024, 11, 29), "sip", "-")
+    minute = req["start"]
+    first = dict(trade(minute), x="T")
+    later = dict(first, t="2024-11-29T14:30:53.012345678Z", s=13)
+    pages = gap_pages([first, later, later])
+    result = classify_gap(pages, req, minute)
+    assert (result["status"], result["trade_count"], result["volume"]) == (
+        "VOLUME_ONLY",
+        2,
+        "20",
+    )
+    with pytest.raises(ValueError, match="Conflicting gap trade identity"):
+        classify_gap(gap_pages([first, later, dict(later, p="7.23")]), req, minute)

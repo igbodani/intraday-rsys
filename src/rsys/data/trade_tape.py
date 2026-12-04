@@ -3,11 +3,13 @@
 import hashlib
 import json
 import re
+from dataclasses import replace
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from rsys.data.alpaca import stock_trade_key
 from rsys.data.bar_cache import encode, validate_stock_request
 from rsys.data.calendar import to_exchange_utc
 from rsys.data.models import TapePrint
@@ -73,6 +75,7 @@ def normalize_tape(pages, params, *, classify=True, extended_window=None):
     start = parse_utc_timestamp_ns(params["start"])
     end = parse_utc_timestamp_ns(params["end"])
     seen, tokens, prints = {}, set(), []
+    earliest = {}
     for index, page in enumerate(pages):
         token = page.get("next_page_token")
         if index < len(pages) - 1:
@@ -110,20 +113,21 @@ def normalize_tape(pages, params, *, classify=True, extended_window=None):
                     f"Unknown trade update for {symbol} at {row['t']}: {update!r}"
                 )
             identity = f"{venue}:{seq}"
-            if venue == "D":
-                # FINRA reporting facilities reuse IDs within one symbol/session.
-                # Always qualify D IDs so a later print cannot rename an earlier one.
-                identity = f"{identity}@{stamp}"
+            key = stock_trade_key(params["feed"], venue, seq, stamp)
             signature = (stamp, price, size, tuple(sorted(conditions)), row["z"])
-            if identity in seen:
-                if seen[identity] != signature:
+            if key in seen:
+                if seen[key] != signature:
                     raise ValueError(
                         f"Conflicting trade identity for {symbol} at {row['t']}: "
-                        f"{identity} (first timestamp ns={seen[identity][0]})"
+                        f"{identity} (first timestamp ns={seen[key][0]})"
                     )
                 continue
-            seen[identity] = signature
+            seen[key] = signature
             if classify:
+                if venue == "D":
+                    identity = f"{identity}@{stamp}"  # existing FINRA replay references
+                elif params["feed"] == "sip":
+                    earliest[identity] = min(stamp, earliest.get(identity, stamp))
                 outside_regular = (
                     extended_window is not None
                     and not extended_window[0] <= stamp < extended_window[1]
@@ -132,6 +136,13 @@ def normalize_tape(pages, params, *, classify=True, extended_window=None):
                 prints.append(
                     TapePrint(stamp - start, symbol, identity, price, size, *flags)
                 )
+    # Keep existing fill references for the first use (also on out-of-order pages).
+    # A later reuse can never change the identifier of an earlier print.
+    if earliest:
+        for index, trade in enumerate(prints):
+            stamp = start + trade.offset_ns
+            if stamp > earliest.get(trade.identity, stamp):
+                prints[index] = replace(trade, identity=f"{trade.identity}@{stamp}")
     return sorted(prints, key=lambda p: (p.offset_ns, p.identity))
 
 

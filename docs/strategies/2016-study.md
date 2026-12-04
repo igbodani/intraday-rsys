@@ -15,6 +15,19 @@ If the checkout already exists, enter it and use the last command. Once the pilo
 uv run python -u scripts/backtest_2016.py year --root 'C:\Users\danig\Documents' --archive-script '..\intraday-rsys\scripts\archive_sip_years.py'
 ```
 
+### Resume after an export stopped on a repeated SIP trade number
+
+From the existing study folder, update the checkout and run the pilot against the same archive. These commands work with the original project's Python environment and load the strategy code from the study folder.
+
+```powershell
+git fetch origin
+git switch --detach origin/feat/2016-momentum-study
+$env:PYTHONPATH = (Resolve-Path .\src).Path
+& '..\intraday-rsys\.venv\Scripts\python.exe' -u .\scripts\backtest_2016.py pilot --root 'C:\Users\danig\Documents' --archive-script '..\intraday-rsys\scripts\archive_sip_years.py'
+```
+
+The exporter checks the selected packets again. It reuses your saved market data and starts allocating strategy trials only after export succeeds.
+
 The pilot replays January 6. The year replays 250 sessions from January 6 to December 30. January 4 and 5 supply scanner history. The annual results include the pilot date once. Each account starts at $1,000 and carries its balance and risk state across the annual run. All dates are development data. The command shows local export progress, the current strategy and the current session. It ends with the path to the report and manifest. The experiment records one trial per arm, including failures. Running the same completed study again consumes its existing trial budget. Keep the original results and record any subsequent comparison separately.
 
 The runner looks for the verified 2016 year report, then reads and checks the archived packets selected by the configuration. It exports a separate, uncompressed local replay cache shared by both runs. Each run has its own pins, configuration and results under `<archive>/rsys-research/momentum-2016-v1`. Allow space for this cache in addition to the ongoing downloads. The archive reader opens the shared catalog read-only. Data export and replay work offline.

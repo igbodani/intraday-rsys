@@ -11,6 +11,11 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
+def stock_trade_key(feed: str, venue: str, trade_id: int, timestamp_ns: int) -> tuple:
+    """Identity within one symbol/request. SIP venue IDs can recur at different times."""
+    return (venue, trade_id, timestamp_ns) if feed == "sip" else (venue, trade_id)
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
