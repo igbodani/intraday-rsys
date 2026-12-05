@@ -369,6 +369,13 @@ def _cmd_check_data(args):
     return EXIT_SUCCESS if result["can_execute"] else EXIT_DATA_ERROR
 
 
+def _print_replay_progress(message):
+    try:
+        print(message, flush=True)
+    except (OSError, ValueError):
+        pass  # A closed console must not change the experiment.
+
+
 def _cmd_tape(args):
     from rsys.application.historical import load_request
     from rsys.application.intrabar import run_tape_command
@@ -393,6 +400,9 @@ def _cmd_tape(args):
                 acquire=download,
                 pins_path=getattr(args, "pins", None),
                 watch=watch,
+                progress=_print_replay_progress
+                if getattr(args, "progress", False)
+                else None,
                 invocation=writer,
             )
     except Exception as exc:  # noqa: BLE001 -- command boundary for retained failures
@@ -413,7 +423,7 @@ def _cmd_experiment(args):
     from rsys.application.experiment import run_experiment
 
     try:
-        progress = (lambda msg: print(msg, flush=True)) if args.progress else None
+        progress = _print_replay_progress if args.progress else None
         result, manifest = run_experiment(args.plan, args.out, progress=progress)
     except Exception as exc:  # noqa: BLE001 -- retained failures
         print(
@@ -590,6 +600,11 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "trade-backtest":
             cmd.add_argument("--pins", required=True)
             cmd.add_argument(
+                "--progress",
+                action="store_true",
+                help="Show trade loading and replay progress every 10 seconds",
+            )
+            cmd.add_argument(
                 "--watch",
                 action="store_true",
                 help="Print scanner snapshots, bars and fills as replay progresses",
@@ -639,7 +654,9 @@ def build_parser() -> argparse.ArgumentParser:
     experiment.add_argument("--plan", required=True)
     experiment.add_argument("--out", required=True)
     experiment.add_argument(
-        "--progress", action="store_true", help="Show each arm and trade replay session"
+        "--progress",
+        action="store_true",
+        help="Show each strategy, session and trade replay progress every 10 seconds",
     )
     experiment.set_defaults(func=_cmd_experiment)
 

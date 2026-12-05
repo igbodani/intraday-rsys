@@ -586,3 +586,67 @@ def test_direct_iex_id_reuse_at_a_different_time_is_still_rejected():
         normalize_tape(
             [{"trades": {"AAA": [row, later]}, "next_page_token": None}], req
         )
+
+
+def test_progress_reports_actual_work_with_identical_signals_and_fills(
+    tmp_path, capsys
+):
+    cfg = config(tmp_path)
+    cfg["evidence_detail"] = "signals"
+    pins = acquire(cfg, tmp_path)
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(cfg))
+    evidence = []
+    for enabled in (False, True):
+        out = tmp_path / ("with-progress" if enabled else "quiet")
+        args = [
+            "trade-backtest",
+            "--config",
+            str(path),
+            "--pins",
+            str(pins),
+            "--out",
+            str(out),
+        ]
+        assert main(args + (["--progress"] if enabled else [])) == 0
+        console = capsys.readouterr().out
+        if enabled:
+            assert "Preparing scanner history | complete | 2/2 symbols" in console
+            assert "Loading session trades | complete | 2/2 symbols" in console
+            assert (
+                "Replaying trades | complete | 14/14 trades | market 16:00:00 ET"
+                in console
+            )
+            assert "proposals=1 buys=1 sells=1" in console
+        else:
+            assert "Replaying trades" not in console
+        (attempt,) = (out / "trade-attempts").iterdir()
+        with gzip.open(attempt / "events.jsonl.gz", "rb") as stream:
+            result = json.loads((attempt / "result.json").read_bytes())
+            evidence.append((stream.read(), result["sessions"], result["metrics"]))
+    assert evidence[0] == evidence[1]
+
+
+def test_progress_shows_unfinished_symbol_and_stops_on_error():
+    from threading import Event
+
+    from rsys.application.replay_progress import ReplayProgress
+
+    heartbeat = Event()
+    lines = []
+
+    def emit(line):
+        lines.append(line)
+        if "progress | 0/1 symbols | symbol=AAA" in line:
+            heartbeat.set()
+
+    with (
+        pytest.raises(ValueError, match="unreadable tape"),
+        ReplayProgress(emit, interval=0.01) as meter,
+    ):
+        for _ in meter.loading("Loading history", ["AAA"]):
+            assert heartbeat.wait(3)
+            raise ValueError("unreadable tape")
+    assert not meter.thread.is_alive()
+    assert "stopped (ValueError) | 0/1 symbols | symbol=AAA" in lines[-1]
+    assert all("complete" not in line for line in lines)

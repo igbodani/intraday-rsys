@@ -155,6 +155,8 @@ def test_public_study_rank_gate_later_trade_and_no_future_leakage(tmp_path, caps
         )
         out = capsys.readouterr().out
         assert "Strategy 6/6: bull_flag" in out and "session 1/1" in out
+        assert out.count("Preparing scanner history | complete") == 6
+        assert out.count("Replaying trades | complete") == 6
         result = json.loads(
             next(folder.glob("experiments/*/experiment.json")).read_bytes()
         )

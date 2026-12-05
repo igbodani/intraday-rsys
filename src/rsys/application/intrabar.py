@@ -2,6 +2,7 @@
 
 import gzip
 import json
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import date
 from decimal import Decimal
@@ -22,6 +23,7 @@ from rsys.application.builders import build_strategy
 from rsys.application.dataset_policy import DatasetPolicy
 from rsys.application.file_attempt import file_attempt
 from rsys.application.models import SessionResult
+from rsys.application.replay_progress import ReplayProgress
 from rsys.application.session_config import decimal, fields, integer, ms
 from rsys.data.alpaca import AlpacaTradesClient
 from rsys.data.tape_calendar import (
@@ -409,9 +411,12 @@ def _run_sessions(
             )
         return summaries[key]
 
-    with gzip.open(
-        attempt / "events.jsonl.gz", "wt", encoding="utf-8", compresslevel=1
-    ) as stream:
+    with (
+        gzip.open(
+            attempt / "events.jsonl.gz", "wt", encoding="utf-8", compresslevel=1
+        ) as stream,
+        ReplayProgress(progress) if progress else nullcontext() as meter,
+    ):
         for index, day in enumerate(days, 1):
             if progress:
                 progress(f"  Replaying {day} (session {index}/{len(days)})")
@@ -428,7 +433,12 @@ def _run_sessions(
             relevant = set(prior[day])
             summaries = {k: v for k, v in summaries.items() if k[0] in relevant}
             history = {
-                s: [history_for(d, day, s) for d in prior[day]] for s in strategies
+                s: [history_for(d, day, s) for d in prior[day]]
+                for s in (
+                    meter.loading("Preparing scanner history", strategies)
+                    if meter
+                    else strategies
+                )
             }
             settings = config["scanner"]
             scanner = TradeScanner(
@@ -464,13 +474,24 @@ def _run_sessions(
                     stream.write(
                         json.dumps(row, separators=(",", ":"), default=str) + "\n"
                     )
+                if meter:
+                    meter.observe(row)
                 if watch:
                     watch(row)
 
-            tapes = [read(day, s) for s in strategies]
+            tapes = [
+                read(day, s)
+                for s in (
+                    meter.loading("Loading session trades", strategies)
+                    if meter
+                    else strategies
+                )
+            ]
             print_counts = {
                 s: len(tape) for s, tape in zip(strategies, tapes, strict=True)
             }
+            if meter:
+                meter.start_market(sum(print_counts.values()))
             runner.play(
                 tapes,
                 scanner,
@@ -482,9 +503,12 @@ def _run_sessions(
                 limit_bps=decimal(config["limit_offset_bps"])
                 if mode != "regular"
                 else None,
+                on_advance=meter.advance if meter else None,
                 full_evidence=bool(watch)
                 or config.get("evidence_detail", "full") == "full",
             )
+            if meter:
+                meter.finish()
             del tapes
             aggregate.append(
                 SessionResult(

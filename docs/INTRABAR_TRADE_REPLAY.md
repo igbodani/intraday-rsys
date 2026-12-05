@@ -19,17 +19,17 @@ Use this workflow to answer “Would this strategy have entered before the minut
 
 3. Review splits, ticker changes and other corporate actions for each symbol over the full execution and lookback period. Enter your source and date coverage in `action_review`. Use `verified_none` only for a period you verified is free of relevant actions. For reviewed splits, select `verified_splits_only` and list the effective dates and ratios as described below. Other events that affect price or symbol continuity require a separately reviewed window.
 
-4. Run one offline replay. Add `--watch` to print trades, forming bars, scanner standings, signals, fills and minute closes as they happen. For a large tape, omitting `--watch` avoids printing every trade to the terminal. The `evidence_detail` setting controls what is saved.
+4. Run one offline replay. Use `--progress` to print the current symbol and count while loading history and session trades. During replay it prints the simulated market time, trade count, proposals, buys and sells. Long-running stages print every ten seconds, including while a single symbol is loading. Add `--watch` to print trades, forming bars, scanner standings, signals, fills and minute closes as they happen. For a large tape, omitting `--watch` avoids printing every trade to the terminal. The `evidence_detail` setting controls what is saved.
 
    ```powershell
-   uv run rsys trade-backtest --config configs/intrabar-trades.local.json --pins "$pins" --out runs/intrabar
+   uv run rsys trade-backtest --config configs/intrabar-trades.local.json --pins "$pins" --out runs/intrabar --progress
    ```
 
 5. Compare ORB and VWAP with the existing experiment runner. Copy the example plan, set `trade_pins` to the path from step 2 (absolute, or relative to the plan file), and keep `base_config` pointing to your local replay settings. In JSON, use forward slashes in Windows paths. Choose a study ID for the research question before running.
 
    ```powershell
    Copy-Item configs/experiment.intrabar.example.json configs/experiment.intrabar.local.json
-   uv run rsys experiment --plan configs/experiment.intrabar.local.json --out runs/intrabar-studies
+   uv run rsys experiment --plan configs/experiment.intrabar.local.json --out runs/intrabar-studies --progress
    ```
 
    The example spends two trials, one per strategy. The experiment freezes the pin map, verifies each child's settings and artifacts, and counts failed attempts and reruns against the budget. Open the printed report to compare net change, trade count, exposure and session-end drawdown. Promotion remains unscored.

@@ -43,6 +43,7 @@ class IntrabarSession(TradeInputRunner):
         strategy_open,
         limit_bps,
         full_evidence=True,
+        on_advance=None,
     ):
         if self._ran:
             raise ValueError("A session can only be replayed once")
@@ -69,12 +70,19 @@ class IntrabarSession(TradeInputRunner):
         for elapsed_ns, group in groups:
             while boundary * 1_000_000 <= elapsed_ns:
                 self._close_minute(boundary, lag)
+                if on_advance:
+                    on_advance(opening + boundary, 0)
                 boundary += 60_000
             point = opening + elapsed_ns // 1_000_000 + lag
             self._timers(point)
-            self._market_batch(list(group), elapsed_ns, point)
+            batch = list(group)
+            self._market_batch(batch, elapsed_ns, point)
+            if on_advance:
+                on_advance(point - lag, len(batch))
         while opening + boundary <= closing:
             self._close_minute(boundary, lag)
+            if on_advance:
+                on_advance(opening + boundary, 0)
             boundary += 60_000
         if self.portfolio.positions or self.pending_intents:
             raise IncompleteSessionError(
