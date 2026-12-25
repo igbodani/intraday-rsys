@@ -4,12 +4,14 @@ from dataclasses import asdict, replace
 from decimal import Decimal
 from heapq import heappop, heappush, merge
 from itertools import groupby
+from time import perf_counter
 
 from rsys.account.acceptance import sort_proposals
 from rsys.account.money import ceil_step, floor_step
 from rsys.execution.errors import IncompleteSessionError
 from rsys.execution.models import DecisionRecord, Trade
 from rsys.execution.trade import TradeInputRunner
+from rsys.strategies.explain import explain
 from rsys.strategies.intrabar import preview_entry
 from rsys.strategies.models import CompletedBar
 
@@ -108,14 +110,23 @@ class IntrabarSession(TradeInputRunner):
         point = self.opening + boundary + lag
         self._timers(point)
         start = self.opening + boundary - 60_000
+        if self.flow:
+            started = perf_counter()
         scan, rows = self.live_scan.rank(boundary * 1_000_000 - 1)
         if self.flow:
+            self.flow.times["ranking"] += perf_counter() - started
             self.flow.scan(point, scan, rows)
             self.flow.emit(
                 point,
                 "minute",
+                equity=self.portfolio.equity({}),
+                reserved=self.portfolio.reserved_cash,
+                realized=self.flow.realized,
                 positions={
-                    s: asdict(pos) for s, pos in self.portfolio.positions.items()
+                    s: dict(
+                        **asdict(pos), unrealized=pos.mark * pos.quantity - pos.basis
+                    )
+                    for s, pos in self.portfolio.positions.items()
                 },
                 pending=list(self.pending_intents),
                 cash=self.portfolio.available_cash,
@@ -163,6 +174,8 @@ class IntrabarSession(TradeInputRunner):
                     fill.status if fill.status in ("FILLED", "EXIT") else "cancel",
                     fill.symbol,
                     fill=asdict(fill),
+                    cash=self.portfolio.available_cash,
+                    equity=self.portfolio.equity({}),
                 )
             self.write(
                 {"kind": "fill", "available_at_ns": available_ns, **asdict(fill)}
@@ -218,8 +231,11 @@ class IntrabarSession(TradeInputRunner):
                         ),
                     )
                 )
+        if self.flow:
+            started = perf_counter()
         scan, rows = self.live_scan.rank(elapsed_ns)
         if self.flow:
+            self.flow.times["ranking"] += perf_counter() - started
             self.flow.scan(point, scan, rows)
         decision = self._decide_forming(scan, previous, point, available_ns)
         # Manage all held positions, even when the symbol has left the top group.
@@ -244,7 +260,11 @@ class IntrabarSession(TradeInputRunner):
                         <= self._limit_price(proposal.signal_price, buy=True)
                     )
                 ):
+                    if self.flow:
+                        started = perf_counter()
                     self._attempt_entry(s, t, point)
+                    if self.flow:
+                        self.flow.times["execution"] += perf_counter() - started
                 elif (
                     self.flow
                     and symbol == s
@@ -292,14 +312,45 @@ class IntrabarSession(TradeInputRunner):
                 or bar.bar_start_ms < self.strategy_open
                 or not self.order_open <= point < self.order_close
             ):
+                if self.flow and self.flow.mode in ("detailed", "trace"):
+                    self.flow.emit(
+                        point,
+                        "skip",
+                        s,
+                        reason="missing_bar"
+                        if bar is None
+                        else "before_strategy_open"
+                        if bar.bar_start_ms < self.strategy_open
+                        else "outside_order_window",
+                    )
                 continue
+            detailed = self.flow and self.flow.mode in ("detailed", "trace")
+            if detailed:
+                checks, values = explain(
+                    self.strategies[s], bar, previous.get(s), point
+                )
+            if self.flow:
+                started = perf_counter()
             proposal = preview_entry(
                 self.strategies[s],
                 replace(bar, available_at_ms=point),
                 previous.get(s),
                 available_ns,
             )
-            if self.flow and not proposal and self.flow.mode in ("detailed", "trace"):
+            if self.flow:
+                self.flow.times["strategy"] += perf_counter() - started
+            if detailed:
+                self.flow.emit(
+                    point,
+                    "evaluation",
+                    s,
+                    rank=rank,
+                    checks={k: "PASS" if v else "FAIL" for k, v in checks.items()},
+                    values=values,
+                    signal=bool(proposal),
+                    failed=[k for k, v in checks.items() if not v],
+                )
+            if detailed and not proposal:
                 self.flow.emit(
                     point,
                     "no_signal",

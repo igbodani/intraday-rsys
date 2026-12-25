@@ -265,7 +265,17 @@ def test_vwap_partial_bar_confirms_before_close_with_one_warmup_per_minute(tmp_p
         )
         return {"trades": {"AAA": rows}, "next_page_token": None}
 
-    events, result, _ = replay(cfg, tmp_path, acquire(cfg, tmp_path, transport))
+    pins = acquire(cfg, tmp_path, transport)
+    events, result, _ = replay(cfg, tmp_path, pins)
+    logged = run_tape_command(
+        cfg, tmp_path / "runs", acquire=False, pins_path=pins, flow_mode="detailed"
+    )
+    with gzip.open(logged / "events.jsonl.gz", "rt") as stream:
+        assert [json.loads(line) for line in stream] == events
+    evaluations = [
+        json.loads(line) for line in (logged / "flow.jsonl").read_text().splitlines()
+    ]
+    assert any(r.get("signal") is True and not r["failed"] for r in evaluations)
     proposals = [e for e in events if e.get("accepted")]
     assert len(proposals) == 1
     signal = proposals[0]["signals"][0]

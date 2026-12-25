@@ -465,6 +465,41 @@ class TradeInputRunner(RiskManagedRunner):
 
     def _accept(self, proposals, record, point):
         for p in sort_proposals(proposals):
+            flow = getattr(self, "flow", None)
+            if flow:
+                cash = self.portfolio.available_cash
+                entry = self.costs.buy_price(p.signal_price)
+                distance = entry - self.costs.sell_price(p.stop)
+                minimum = self.sizing.quantity_step
+                budget = self.risk.budget if self.risk else self.sizing.risk_budget
+                checks = {
+                    "daily_loss": not self.risk or not self.risk.daily_halted,
+                    "drawdown": not self.risk or not self.risk.account_halted,
+                    "entry_window": self.execution.flatten_at_ms is None
+                    or point < self.execution.flatten_at_ms,
+                    "no_pending": p.symbol not in self.pending_intents,
+                    "no_position": p.symbol not in self.portfolio.positions,
+                    "current_rank": p.scanner_rank is not None,
+                    "positive_distance": distance > 0,
+                    "cash": cash >= minimum * entry + self.sizing.entry_fee,
+                    "trade_risk": budget is None
+                    or minimum * distance + self.sizing.entry_fee + self.sizing.exit_fee
+                    <= budget,
+                    "quantity_limit": self.sizing.max_quantity is None
+                    or self.sizing.max_quantity >= minimum,
+                }
+                flow.emit(
+                    point,
+                    "risk",
+                    p.symbol,
+                    checks={k: "PASS" if v else "FAIL" for k, v in checks.items()},
+                    available=cash,
+                    budget=budget,
+                    minimum_quantity=minimum,
+                    entry=entry,
+                    distance=distance,
+                    monitor=self.risk.snapshot() if self.risk else None,
+                )
             try:
                 if reason := self._enforce_risk(point):
                     raise AcceptanceError(reason)
@@ -568,6 +603,18 @@ class TradeInputRunner(RiskManagedRunner):
             quantity_step=self.sizing.quantity_step,
             exit_slippage_bps=self.costs.adverse_bps,
         )
+        if flow:
+            rejected = isinstance(decision, RejectedEntry)
+            flow.emit(
+                point,
+                "risk",
+                symbol,
+                stage="execution",
+                checks={"fill_recheck": "FAIL" if rejected else "PASS"},
+                reason=decision.reason if rejected else None,
+                available=self.portfolio.available_cash + intent.reserved_cash,
+                budget=risk_budget,
+            )
         if isinstance(decision, RejectedEntry):
             self._cancel(symbol, point, decision.reason)
             return

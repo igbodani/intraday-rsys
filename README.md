@@ -79,23 +79,60 @@ cache enrichment, continued replay, and clearly labeled IEX-based estimates.
 
 ### Watch an intrabar replay
 
-Append `--flow normal --progress` to a pinned `trade-backtest` command or a
-trade-tape `experiment`. Each strategy attempt writes its own `flow.jsonl`.
-Console diagnostics go to stderr. The existing raw `--watch` output uses stdout.
-Omit `--flow` to disable the extra stream. This does not change scanner timing.
+Append these options to a pinned `trade-backtest` or trade-tape `experiment` command.
+Omit them to disable the extra diagnostics. Each arm writes to its own attempt.
+No option changes the scanner frequency, trading rules, account or evidence settings.
 
-- `normal` shows shortlist changes, proposals, reservations or rejections,
-  entry attempts, cancellations, purchases, exits and minute account snapshots.
-- `dashboard` prints cumulative event counts each simulated minute and retains
-  the normal file detail.
-- `detailed` adds unsuccessful previews with available strategy state, entry
-  waits and exit checks. A check alone does not indicate a sale.
-- `trace` also records every scanner ranking including excluded symbols.
-  Use short sessions for this mode because files can grow quickly.
+| Options | What appears on stderr |
+| --- | --- |
+| `--flow normal` | Shortlist changes, proposals, risk checks, reservations, rejections, attempts, cancellations, fills and minute account snapshots |
+| `--flow detailed` | Also shows skipped previews, individual conditions, failed checks, order waits and exit checks |
+| `--flow trace` | Adds complete scanner rankings and exclusions on each scan. Use for short sessions because output can grow quickly |
+| `--dashboard --dashboard-refresh 2` | Refresh the dashboard at replay checkpoints every two wall-clock seconds. The default is one second. Start and finish always render |
+| `--flow detailed --log-symbol AAA --log-event evaluation` | Show only AAA strategy checks |
+| `--log-strategy baseline --log-event filled` | Show confirmed buys for one experiment arm |
 
-Follow a proposal number within its session and attempt. Only FILLED and EXIT
-confirm simulated transactions. Times are session clock milliseconds from
-midnight. Elapsed seconds cover replay after loading. Use an external timer
-for end-to-end comparisons. For a software check without market credentials,
-run `pytest tests/test_intrabar_tape.py -k flow`. The two-symbol fixture is
-synthetic and cannot measure historical performance or market-scale throughput.
+`--flow dashboard` also selects the dashboard. Interactive terminals redraw in
+place. Redirected stderr receives successive snapshots. The optional filters
+affect the console only. Use a strategy ID or arm name. On the dashboard the
+event filter applies to recent activity. Account totals still cover the whole
+strategy. The separate raw `--watch` stream goes to stdout. Use `--progress`
+to see loading progress during large sessions.
+
+Strategies run sequentially. The comparison shows the latest session for each
+arm seen so far. Counts and realized P&L reset each day. Equity follows the
+simulated account across days. Open P&L uses marked value less purchase basis,
+before prospective exit costs. Scanner gain is a fractional return.
+The ETA is for the current session, from simulated time divided by elapsed
+replay time after loading. CPU measures process time as a percentage of one
+core since replay began. Resident process memory is read on Linux and Windows
+when available. The slowest measured stage compares cumulative timings for
+loading, ranking, strategy previews, entry execution and logging. These are
+diagnostic samples, not an exhaustive profiler. Entry timing can include logging.
+
+#### Follow one proposal
+
+Use the attempt, session and proposal_id in `flow.jsonl`. Order and position
+IDs appear as they become available. An adapter result is provisional until
+the execution risk check completes. Only FILLED and EXIT confirm transactions.
+The risk breakdown checks affordability and risk at the minimum share increment.
+The pending row records the actual accepted quantity and reservation. The
+strategy explanation is a read-only calculation against the state just before
+preview. The signal and final decision come from the simulator.
+
+| File under logs/ | Contents |
+| --- | --- |
+| application.log | Session boundaries, transactions and important outcomes |
+| scanner.jsonl.gz | Rankings and shortlist changes |
+| evaluations.jsonl.gz | Condition results in detailed and trace modes |
+| proposals.jsonl.gz | Proposals, risk assessments and rejections |
+| orders.jsonl.gz | Pending orders, attempts, waiting, cancellations and fills |
+| positions.jsonl.gz | Purchases, sales and minute snapshots with tracking IDs |
+| performance.jsonl | Speed, session ETA, CPU, memory and stage timings |
+| errors.log | Exception type, failing function and line, run and UTC time. Raw exception text is omitted to avoid disclosing credentials |
+
+All journals use JSON lines. Compressed files close at attempt completion.
+Market timestamps are Eastern session milliseconds from midnight.
+Keep the research journal `events.jsonl.gz` for reproducibility.
+Run `pytest tests/test_flow.py tests/test_intrabar_tape.py` for offline checks.
+The fixtures are synthetic and do not establish market-scale performance.
