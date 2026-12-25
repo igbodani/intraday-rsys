@@ -76,3 +76,63 @@ The account/session layer is a tested synthetic subset of M2. Public trade/multi
 
 Missing IEX candles? See [sparse market data](docs/SPARSE_MARKET_DATA.md) for
 cache enrichment, continued replay, and clearly labeled IEX-based estimates.
+
+### Watch an intrabar replay
+
+Append these options to a pinned `trade-backtest` or trade-tape `experiment` command.
+Omit them to disable the extra diagnostics. Each arm writes to its own attempt.
+No option changes the scanner frequency, trading rules, account or evidence settings.
+
+| Options | What appears on stderr |
+| --- | --- |
+| `--flow normal` | Shortlist changes, proposals, risk checks, reservations, rejections, attempts, cancellations, fills and minute account snapshots |
+| `--flow detailed` | Also shows skipped previews, individual conditions, failed checks, order waits and exit checks |
+| `--flow trace` | Adds complete scanner rankings and exclusions on each scan. Use for short sessions because output can grow quickly |
+| `--dashboard --dashboard-refresh 2` | Refresh the dashboard at replay checkpoints every two wall-clock seconds. The default is one second. Start and finish always render |
+| `--flow detailed --log-symbol AAA --log-event evaluation` | Show only AAA strategy checks |
+| `--log-strategy baseline --log-event filled` | Show confirmed buys for one experiment arm |
+
+`--flow dashboard` also selects the dashboard. Interactive terminals redraw in
+place. Redirected stderr receives successive snapshots. The optional filters
+affect the console only. Use a strategy ID or arm name. On the dashboard the
+event filter applies to recent activity. Account totals still cover the whole
+strategy. The separate raw `--watch` stream goes to stdout. Use `--progress`
+to see loading progress during large sessions.
+
+Strategies run sequentially. The comparison shows the latest session for each
+arm seen so far. Counts and realized P&L reset each day. Equity follows the
+simulated account across days. Open P&L uses marked value less purchase basis,
+before prospective exit costs. Scanner gain is a fractional return.
+The ETA is for the current session, from simulated time divided by elapsed
+replay time after loading. CPU measures process time as a percentage of one
+core since replay began. Resident process memory is read on Linux and Windows
+when available. The slowest measured stage compares cumulative timings for
+loading, ranking, strategy previews, entry execution and logging. These are
+diagnostic samples, not an exhaustive profiler. Entry timing can include logging.
+
+#### Follow one proposal
+
+Use the attempt, session and proposal_id in `flow.jsonl`. Order and position
+IDs appear as they become available. An adapter result is provisional until
+the execution risk check completes. Only FILLED and EXIT confirm transactions.
+The risk breakdown checks affordability and risk at the minimum share increment.
+The pending row records the actual accepted quantity and reservation. The
+strategy explanation is a read-only calculation against the state just before
+preview. The signal and final decision come from the simulator.
+
+| File under logs/ | Contents |
+| --- | --- |
+| application.log | Session boundaries, transactions and important outcomes |
+| scanner.jsonl.gz | Rankings and shortlist changes |
+| evaluations.jsonl.gz | Condition results in detailed and trace modes |
+| proposals.jsonl.gz | Proposals, risk assessments and rejections |
+| orders.jsonl.gz | Pending orders, attempts, waiting, cancellations and fills |
+| positions.jsonl.gz | Purchases, sales and minute snapshots with tracking IDs |
+| performance.jsonl | Speed, session ETA, CPU, memory and stage timings |
+| errors.log | Exception type, failing function and line, run and UTC time. Raw exception text is omitted to avoid disclosing credentials |
+
+All journals use JSON lines. Compressed files close at attempt completion.
+Market timestamps are Eastern session milliseconds from midnight.
+Keep the research journal `events.jsonl.gz` for reproducibility.
+Run `pytest tests/test_flow.py tests/test_intrabar_tape.py` for offline checks.
+The fixtures are synthetic and do not establish market-scale performance.

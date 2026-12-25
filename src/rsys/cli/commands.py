@@ -400,6 +400,7 @@ def _cmd_tape(args):
                 acquire=download,
                 pins_path=getattr(args, "pins", None),
                 watch=watch,
+                flow_mode=_flow_options(args),
                 progress=_print_replay_progress
                 if getattr(args, "progress", False)
                 else None,
@@ -424,7 +425,9 @@ def _cmd_experiment(args):
 
     try:
         progress = _print_replay_progress if args.progress else None
-        result, manifest = run_experiment(args.plan, args.out, progress=progress)
+        result, manifest = run_experiment(
+            args.plan, args.out, progress=progress, flow_mode=_flow_options(args)
+        )
     except Exception as exc:  # noqa: BLE001 -- retained failures
         print(
             f"error: {type(exc).__name__}: {getattr(exc, 'diagnostic_message', 'Experiment could not complete')}",
@@ -516,6 +519,41 @@ def _cmd_inspect(args):
     return EXIT_SUCCESS
 
 
+def _refresh(value):
+    import math
+
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("Use positive seconds")
+    return seconds
+
+
+def _flow_flags(parser):
+    parser.add_argument("--log-symbol", type=str.upper)
+    parser.add_argument("--log-event", type=str.lower)
+    parser.add_argument("--log-strategy")
+    parser.add_argument("--dashboard-refresh", type=_refresh, default=1)
+    parser.add_argument(
+        "--dashboard", dest="flow", action="store_const", const="dashboard"
+    )
+
+
+def _flow_options(args):
+    from rsys.application.flow import FlowOptions
+
+    if not hasattr(args, "flow"):
+        return None
+    if not (args.flow or args.log_symbol or args.log_strategy or args.log_event):
+        return None
+    return FlowOptions(
+        args.flow or "normal",
+        args.log_symbol,
+        args.log_strategy,
+        args.log_event,
+        args.dashboard_refresh,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rsys")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -598,6 +636,12 @@ def build_parser() -> argparse.ArgumentParser:
         cmd.add_argument("--config", required=True)
         cmd.add_argument("--out", required=True)
         if name == "trade-backtest":
+            cmd.add_argument(
+                "--flow",
+                choices=["normal", "detailed", "trace", "dashboard"],
+                help="Live diagnostics on stderr and flow.jsonl in the attempt",
+            )
+            _flow_flags(cmd)
             cmd.add_argument("--pins", required=True)
             cmd.add_argument(
                 "--progress",
@@ -658,6 +702,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Show each strategy, session and trade replay progress every 10 seconds",
     )
+    experiment.add_argument(
+        "--flow",
+        choices=["normal", "detailed", "trace", "dashboard"],
+        help="Show diagnostics for trade replay arms",
+    )
+    _flow_flags(experiment)
     experiment.set_defaults(func=_cmd_experiment)
 
     provider = subparsers.add_parser(
