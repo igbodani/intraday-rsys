@@ -141,7 +141,7 @@ def build_scorecards(result, root, permitted_axis):
             }
 
 
-def run_experiment(path, out_dir, *, progress=None):
+def run_experiment(path, out_dir, *, progress=None, flow_mode=None):
     root = Path(out_dir)
     result = {
         "schema_version": 1,
@@ -263,6 +263,7 @@ def run_experiment(path, out_dir, *, progress=None):
                                         acquire=False,
                                         pins=trade_pins,
                                         progress=progress,
+                                        flow_mode=flow_mode,
                                         invocation=child,
                                         experiment_context=context,
                                     )

@@ -400,6 +400,7 @@ def _cmd_tape(args):
                 acquire=download,
                 pins_path=getattr(args, "pins", None),
                 watch=watch,
+                flow_mode=getattr(args, "flow", None),
                 progress=_print_replay_progress
                 if getattr(args, "progress", False)
                 else None,
@@ -424,7 +425,9 @@ def _cmd_experiment(args):
 
     try:
         progress = _print_replay_progress if args.progress else None
-        result, manifest = run_experiment(args.plan, args.out, progress=progress)
+        result, manifest = run_experiment(
+            args.plan, args.out, progress=progress, flow_mode=args.flow
+        )
     except Exception as exc:  # noqa: BLE001 -- retained failures
         print(
             f"error: {type(exc).__name__}: {getattr(exc, 'diagnostic_message', 'Experiment could not complete')}",
@@ -598,6 +601,11 @@ def build_parser() -> argparse.ArgumentParser:
         cmd.add_argument("--config", required=True)
         cmd.add_argument("--out", required=True)
         if name == "trade-backtest":
+            cmd.add_argument(
+                "--flow",
+                choices=["normal", "detailed", "trace", "dashboard"],
+                help="Live diagnostics on stderr and flow.jsonl in the attempt",
+            )
             cmd.add_argument("--pins", required=True)
             cmd.add_argument(
                 "--progress",
@@ -657,6 +665,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--progress",
         action="store_true",
         help="Show each strategy, session and trade replay progress every 10 seconds",
+    )
+    experiment.add_argument(
+        "--flow",
+        choices=["normal", "detailed", "trace", "dashboard"],
+        help="Show diagnostics for trade replay arms",
     )
     experiment.set_defaults(func=_cmd_experiment)
 

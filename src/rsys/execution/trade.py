@@ -533,6 +533,15 @@ class TradeInputRunner(RiskManagedRunner):
         adapter = deepcopy(self._adapter(symbol))
         consumed = self.consumed_trade_ids.get(symbol, frozenset())
         outcome = adapter.consider_entry(intent, consumed, trade)
+        if flow := getattr(self, "flow", None):
+            flow.emit(
+                point,
+                "entry_attempt",
+                symbol,
+                reference=trade.trade_id,
+                price=trade.price,
+                adapter_status=outcome.status,
+            )
         if outcome.status != "FILLED":
             if self.observation_sink is not None:
                 self.observation_sink(
@@ -633,6 +642,17 @@ class TradeInputRunner(RiskManagedRunner):
             )
         else:
             outcome = adapter.consider_exit(position, trade)
+        if (flow := getattr(self, "flow", None)) and (
+            outcome.status == "FILLED" or flow.mode in ("detailed", "trace")
+        ):
+            flow.emit(
+                point,
+                "exit_check",
+                symbol,
+                reference=trade.trade_id,
+                price=trade.price,
+                adapter_status=outcome.status,
+            )
         if outcome.status != "FILLED":
             if self.observation_sink is not None:
                 self.observation_sink(

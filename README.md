@@ -76,3 +76,26 @@ The account/session layer is a tested synthetic subset of M2. Public trade/multi
 
 Missing IEX candles? See [sparse market data](docs/SPARSE_MARKET_DATA.md) for
 cache enrichment, continued replay, and clearly labeled IEX-based estimates.
+
+### Watch an intrabar replay
+
+Append `--flow normal --progress` to a pinned `trade-backtest` command or a
+trade-tape `experiment`. Each strategy attempt writes its own `flow.jsonl`.
+Console diagnostics go to stderr. The existing raw `--watch` output uses stdout.
+Omit `--flow` to disable the extra stream. This does not change scanner timing.
+
+- `normal` shows shortlist changes, proposals, reservations or rejections,
+  entry attempts, cancellations, purchases, exits and minute account snapshots.
+- `dashboard` prints cumulative event counts each simulated minute and retains
+  the normal file detail.
+- `detailed` adds unsuccessful previews with available strategy state, entry
+  waits and exit checks. A check alone does not indicate a sale.
+- `trace` also records every scanner ranking including excluded symbols.
+  Use short sessions for this mode because files can grow quickly.
+
+Follow a proposal number within its session and attempt. Only FILLED and EXIT
+confirm simulated transactions. Times are session clock milliseconds from
+midnight. Elapsed seconds cover replay after loading. Use an external timer
+for end-to-end comparisons. For a software check without market credentials,
+run `pytest tests/test_intrabar_tape.py -k flow`. The two-symbol fixture is
+synthetic and cannot measure historical performance or market-scale throughput.

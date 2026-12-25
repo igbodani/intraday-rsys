@@ -298,6 +298,7 @@ def run_tape_command(
     pins=None,
     client=None,
     watch=None,
+    flow_mode=None,
     progress=None,
     invocation=None,
     experiment_context=None,
@@ -352,14 +353,23 @@ def run_tape_command(
             atomic_write_json(attempt / "pins.json", pins)
             result["strategy"] = config["strategy"]
             _run_sessions(
-                config, pins, requests, days, prior, result, attempt, watch, progress
+                config,
+                pins,
+                requests,
+                days,
+                prior,
+                result,
+                attempt,
+                watch,
+                progress,
+                flow_mode,
             )
         result["status"] = "success"
     return attempt
 
 
 def _run_sessions(
-    config, pins, requests, days, prior, result, attempt, watch, progress
+    config, pins, requests, days, prior, result, attempt, watch, progress, flow_mode
 ):
     account = config["account"]
     cash = decimal(account["initial_cash"], positive=True)
@@ -411,7 +421,12 @@ def _run_sessions(
             )
         return summaries[key]
 
+    from rsys.application.flow import ReplayFlow
+
     with (
+        (attempt / "flow.jsonl").open("w", encoding="utf8")
+        if flow_mode
+        else nullcontext() as flow_file,
         gzip.open(
             attempt / "events.jsonl.gz", "wt", encoding="utf-8", compresslevel=1
         ) as stream,
@@ -492,6 +507,16 @@ def _run_sessions(
             }
             if meter:
                 meter.start_market(sum(print_counts.values()))
+            if flow_mode:
+                runner.flow = ReplayFlow(
+                    flow_file, flow_mode, config["strategy"]["strategy"], session_label
+                )
+                runner.flow.emit(
+                    hours.data_open * 60000,
+                    "start",
+                    symbols=len(tapes),
+                    trades=sum(print_counts.values()),
+                )
             runner.play(
                 tapes,
                 scanner,
@@ -507,6 +532,13 @@ def _run_sessions(
                 full_evidence=bool(watch)
                 or config.get("evidence_detail", "full") == "full",
             )
+            if flow_mode:
+                runner.flow.emit(
+                    max(hours.data_close * 60000, runner.flow.last_point),
+                    "finish",
+                    counts=dict(runner.flow.counts),
+                    cash=runner.portfolio.available_cash,
+                )
             if meter:
                 meter.finish()
             del tapes
