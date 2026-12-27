@@ -265,7 +265,17 @@ def test_vwap_partial_bar_confirms_before_close_with_one_warmup_per_minute(tmp_p
         )
         return {"trades": {"AAA": rows}, "next_page_token": None}
 
-    events, result, _ = replay(cfg, tmp_path, acquire(cfg, tmp_path, transport))
+    pins = acquire(cfg, tmp_path, transport)
+    events, result, _ = replay(cfg, tmp_path, pins)
+    logged = run_tape_command(
+        cfg, tmp_path / "runs", acquire=False, pins_path=pins, flow_mode="detailed"
+    )
+    with gzip.open(logged / "events.jsonl.gz", "rt") as stream:
+        assert [json.loads(line) for line in stream] == events
+    evaluations = [
+        json.loads(line) for line in (logged / "flow.jsonl").read_text().splitlines()
+    ]
+    assert any(r.get("signal") is True and not r["failed"] for r in evaluations)
     proposals = [e for e in events if e.get("accepted")]
     assert len(proposals) == 1
     signal = proposals[0]["signals"][0]
@@ -394,7 +404,11 @@ def test_public_experiment_compares_two_strategies_on_one_frozen_tape(
     path = tmp_path / "plan.json"
     path.write_text(json.dumps(plan))
     out = tmp_path / "experiment"
-    assert main(["experiment", "--plan", str(path), "--out", str(out)]) == 0
+    assert (
+        main(["experiment", "--plan", str(path), "--out", str(out), "--flow", "normal"])
+        == 0
+    )
+    assert len(list(out.rglob("flow.jsonl"))) == 2
     (attempt,) = (out / "experiments").iterdir()
     result = json.loads((attempt / "experiment.json").read_text())
     assert result["promotion_status"] == "unscored" and result["status"] == "success"
@@ -650,3 +664,22 @@ def test_progress_shows_unfinished_symbol_and_stops_on_error():
     assert not meter.thread.is_alive()
     assert "stopped (ValueError) | 0/1 symbols | symbol=AAA" in lines[-1]
     assert all("complete" not in line for line in lines)
+
+
+@pytest.mark.parametrize("mode", ["normal", "dashboard", "detailed", "trace"])
+def test_flow_preserves_replay(tmp_path, mode, capsys):
+    cfg = config(tmp_path)
+    cfg["evidence_detail"] = "signals"
+    pins = acquire(cfg, tmp_path)
+    events, _result, _ = replay(cfg, tmp_path, pins)
+    path = run_tape_command(
+        cfg, tmp_path / "runs", acquire=False, pins_path=pins, flow_mode=mode
+    )
+    with gzip.open(path / "events.jsonl.gz", "rt") as f:
+        assert [json.loads(line) for line in f] == events
+    rows = [json.loads(line) for line in (path / "flow.jsonl").read_text().splitlines()]
+    assert {"scanner", "proposal", "pending", "entry_attempt", "FILLED", "EXIT"} <= {
+        r["event"] for r in rows
+    }
+    assert rows[-1]["event"] == "finish"
+    assert "FINISH" in capsys.readouterr().err

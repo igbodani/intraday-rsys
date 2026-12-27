@@ -4,12 +4,14 @@ from dataclasses import asdict, replace
 from decimal import Decimal
 from heapq import heappop, heappush, merge
 from itertools import groupby
+from time import perf_counter
 
 from rsys.account.acceptance import sort_proposals
 from rsys.account.money import ceil_step, floor_step
 from rsys.execution.errors import IncompleteSessionError
 from rsys.execution.models import DecisionRecord, Trade
 from rsys.execution.trade import TradeInputRunner
+from rsys.strategies.explain import explain
 from rsys.strategies.intrabar import preview_entry
 from rsys.strategies.models import CompletedBar
 
@@ -30,6 +32,8 @@ class SessionTimers:
 
 class IntrabarSession(TradeInputRunner):
     """Share sizing, acceptance, fills, timers and risk with the trade execution path."""
+
+    flow = None
 
     def play(
         self,
@@ -106,7 +110,27 @@ class IntrabarSession(TradeInputRunner):
         point = self.opening + boundary + lag
         self._timers(point)
         start = self.opening + boundary - 60_000
+        if self.flow:
+            started = perf_counter()
         scan, rows = self.live_scan.rank(boundary * 1_000_000 - 1)
+        if self.flow:
+            self.flow.times["ranking"] += perf_counter() - started
+            self.flow.scan(point, scan, rows)
+            self.flow.emit(
+                point,
+                "minute",
+                equity=self.portfolio.equity({}),
+                reserved=self.portfolio.reserved_cash,
+                realized=self.flow.realized,
+                positions={
+                    s: dict(
+                        **asdict(pos), unrealized=pos.mark * pos.quantity - pos.basis
+                    )
+                    for s, pos in self.portfolio.positions.items()
+                },
+                pending=list(self.pending_intents),
+                cash=self.portfolio.available_cash,
+            )
         before = len(self.fills)
         decision = self._decide_forming(
             scan, self.live_scan.prices, point, self._ns(point)
@@ -144,6 +168,15 @@ class IntrabarSession(TradeInputRunner):
 
     def _write_fills(self, start, available_ns):
         for fill in self.fills[start:]:
+            if self.flow:
+                self.flow.emit(
+                    fill.available_at_ms,
+                    fill.status if fill.status in ("FILLED", "EXIT") else "cancel",
+                    fill.symbol,
+                    fill=asdict(fill),
+                    cash=self.portfolio.available_cash,
+                    equity=self.portfolio.equity({}),
+                )
             self.write(
                 {"kind": "fill", "available_at_ns": available_ns, **asdict(fill)}
             )
@@ -198,7 +231,12 @@ class IntrabarSession(TradeInputRunner):
                         ),
                     )
                 )
+        if self.flow:
+            started = perf_counter()
         scan, rows = self.live_scan.rank(elapsed_ns)
+        if self.flow:
+            self.flow.times["ranking"] += perf_counter() - started
+            self.flow.scan(point, scan, rows)
         decision = self._decide_forming(scan, previous, point, available_ns)
         # Manage all held positions, even when the symbol has left the top group.
         for s, t in batch:
@@ -222,7 +260,23 @@ class IntrabarSession(TradeInputRunner):
                         <= self._limit_price(proposal.signal_price, buy=True)
                     )
                 ):
+                    if self.flow:
+                        started = perf_counter()
                     self._attempt_entry(s, t, point)
+                    if self.flow:
+                        self.flow.times["execution"] += perf_counter() - started
+                elif (
+                    self.flow
+                    and symbol == s
+                    and s in self.pending_intents
+                    and self.flow.mode in ("detailed", "trace")
+                ):
+                    self.flow.emit(
+                        point,
+                        "waiting",
+                        s,
+                        reason="latency" if source_ns < self.ready_ns[s] else "limit",
+                    )
         self._enforce_risk(point)
         self.portfolio.assert_invariants()
         if self.full_evidence or decision["signals"]:
@@ -258,14 +312,62 @@ class IntrabarSession(TradeInputRunner):
                 or bar.bar_start_ms < self.strategy_open
                 or not self.order_open <= point < self.order_close
             ):
+                if self.flow and self.flow.mode in ("detailed", "trace"):
+                    self.flow.emit(
+                        point,
+                        "skip",
+                        s,
+                        reason="missing_bar"
+                        if bar is None
+                        else "before_strategy_open"
+                        if bar.bar_start_ms < self.strategy_open
+                        else "outside_order_window",
+                    )
                 continue
+            detailed = self.flow and self.flow.mode in ("detailed", "trace")
+            if detailed:
+                checks, values = explain(
+                    self.strategies[s], bar, previous.get(s), point
+                )
+            if self.flow:
+                started = perf_counter()
             proposal = preview_entry(
                 self.strategies[s],
                 replace(bar, available_at_ms=point),
                 previous.get(s),
                 available_ns,
             )
+            if self.flow:
+                self.flow.times["strategy"] += perf_counter() - started
+            if detailed:
+                self.flow.emit(
+                    point,
+                    "evaluation",
+                    s,
+                    rank=rank,
+                    checks={k: "PASS" if v else "FAIL" for k, v in checks.items()},
+                    values=values,
+                    signal=bool(proposal),
+                    failed=[k for k, v in checks.items() if not v],
+                )
+            if detailed and not proposal:
+                self.flow.emit(
+                    point,
+                    "no_signal",
+                    s,
+                    rank=rank,
+                    state=str(getattr(self.strategies[s], "state", None)),
+                    previous=previous.get(s),
+                    trigger=getattr(self.strategies[s], "trigger", None),
+                    done=getattr(self.strategies[s], "done", None),
+                    stop=getattr(self.strategies[s], "stop", None),
+                    price=bar.close,
+                )
             if proposal:
+                if self.flow:
+                    self.flow.emit(
+                        point, "proposal", s, rank=rank, signal=asdict(proposal)
+                    )
                 proposals.append(
                     replace(
                         proposal,
@@ -278,6 +380,19 @@ class IntrabarSession(TradeInputRunner):
         if proposals:
             self.decisions[:] = [record]
             self._accept(proposals, record, point)
+            if self.flow:
+                for symbol, reason in record.rejected.items():
+                    self.flow.emit(point, "rejected", symbol, reason=reason)
+                for symbol in record.accepted:
+                    intent = self.pending_intents[symbol]
+                    self.flow.emit(
+                        point,
+                        "pending",
+                        symbol,
+                        quantity=intent.proposal.quantity,
+                        reserved=intent.reserved_cash,
+                        order=intent.reservation_id,
+                    )
             for symbol in record.accepted:
                 self.ready_ns[symbol] = (
                     available_ns + self.execution.decision_latency_ms * 1_000_000
@@ -307,6 +422,14 @@ class IntrabarSession(TradeInputRunner):
 
     def _arm_sell_limit(self, symbol, reference, at_ns):
         limit = self._limit_price(reference, buy=False)
+        if self.flow:
+            self.flow.emit(
+                self._ms(at_ns),
+                "sell_limit",
+                symbol,
+                limit=limit,
+                reason=self.exit_reasons[symbol],
+            )
         self.sell_limits[symbol] = (
             limit,
             at_ns + self.execution.decision_latency_ms * 1_000_000,

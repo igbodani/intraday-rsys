@@ -298,23 +298,29 @@ def run_tape_command(
     pins=None,
     client=None,
     watch=None,
+    flow_mode=None,
     progress=None,
     invocation=None,
     experiment_context=None,
 ):
     command = "trade-download" if acquire else "trade-backtest"
     result = {"status": "failed", "command": command, "access_log": []}
-    with file_attempt(
-        out,
-        result,
-        command=command,
-        directory="trade-attempts",
-        link_method="link_trade_attempt",
-        report_name="result.json",
-        renderer=_render,
-        write_json=atomic_write_json,
-        invocation=invocation,
-    ) as (writer, attempt):
+    from rsys.application.flow import journals
+
+    with (
+        file_attempt(
+            out,
+            result,
+            command=command,
+            directory="trade-attempts",
+            link_method="link_trade_attempt",
+            report_name="result.json",
+            renderer=_render,
+            write_json=atomic_write_json,
+            invocation=invocation,
+        ) as (writer, attempt),
+        journals(attempt, flow_mode) as streams,
+    ):
         writer.use_config(config)
         if experiment_context is not None:
             result["experiment"] = asdict(experiment_context)
@@ -352,14 +358,23 @@ def run_tape_command(
             atomic_write_json(attempt / "pins.json", pins)
             result["strategy"] = config["strategy"]
             _run_sessions(
-                config, pins, requests, days, prior, result, attempt, watch, progress
+                config,
+                pins,
+                requests,
+                days,
+                prior,
+                result,
+                attempt,
+                watch,
+                progress,
+                streams,
             )
         result["status"] = "success"
     return attempt
 
 
 def _run_sessions(
-    config, pins, requests, days, prior, result, attempt, watch, progress
+    config, pins, requests, days, prior, result, attempt, watch, progress, streams
 ):
     account = config["account"]
     cash = decimal(account["initial_cash"], positive=True)
@@ -411,6 +426,8 @@ def _run_sessions(
             )
         return summaries[key]
 
+    from rsys.application.flow import ReplayFlow
+
     with (
         gzip.open(
             attempt / "events.jsonl.gz", "wt", encoding="utf-8", compresslevel=1
@@ -420,6 +437,9 @@ def _run_sessions(
         for index, day in enumerate(days, 1):
             if progress:
                 progress(f"  Replaying {day} (session {index}/{len(days)})")
+            from time import perf_counter
+
+            loading = perf_counter()
             hours = tape_hours(day, mode)
             anchor = (
                 hours.order_open
@@ -492,6 +512,25 @@ def _run_sessions(
             }
             if meter:
                 meter.start_market(sum(print_counts.values()))
+            if streams:
+                runner.flow = ReplayFlow(
+                    streams,
+                    config["strategy"]["strategy"],
+                    session_label,
+                    runner,
+                    index,
+                    len(days),
+                    result.get("experiment", {}).get("arm"),
+                )
+                runner.flow.times["loading"] = perf_counter() - loading
+                runner.flow.opening = hours.data_open * 60000
+                runner.flow.closing = hours.data_close * 60000
+                runner.flow.emit(
+                    hours.data_open * 60000,
+                    "start",
+                    symbols=len(tapes),
+                    trades=sum(print_counts.values()),
+                )
             runner.play(
                 tapes,
                 scanner,
@@ -507,6 +546,13 @@ def _run_sessions(
                 full_evidence=bool(watch)
                 or config.get("evidence_detail", "full") == "full",
             )
+            if streams:
+                runner.flow.emit(
+                    max(hours.data_close * 60000, runner.flow.last_point),
+                    "finish",
+                    counts=dict(runner.flow.counts),
+                    cash=runner.portfolio.available_cash,
+                )
             if meter:
                 meter.finish()
             del tapes
